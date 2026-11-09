@@ -1,0 +1,81 @@
+
+name: Analyze X6885 Silead Backend
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LLVM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm binutils
+
+      - name: Check input files
+        run: |
+          test -f analysis/libsl_fp_impl.so
+          test -f analysis/fingerprint.silead.default.so
+
+      - name: Analyze backend
+        shell: bash
+        run: |
+          mkdir -p output
+
+          LIB=analysis/libsl_fp_impl.so
+          HAL=analysis/fingerprint.silead.default.so
+
+          {
+            echo "===== BACKEND HASH ====="
+            sha256sum "$LIB"
+
+            echo "===== BACKEND ELF ====="
+            readelf -h "$LIB"
+
+            echo "===== BACKEND DEPENDENCIES ====="
+            readelf -d "$LIB"
+
+            echo "===== AUTH / ENROLL SYMBOLS ====="
+            readelf -Ws "$LIB" |
+              grep -E 'silfp_(auth|impl_auth|impl_enroll|enroll_aidl)' || true
+
+            echo "===== AUTH / ENROLL DISASSEMBLY ====="
+            for S in \
+              silfp_auth_aidl_authenticate \
+              silfp_impl_auth_start \
+              silfp_impl_auth_step \
+              silfp_impl_auth_end \
+              silfp_enroll_aidl_enroll \
+              silfp_impl_enroll_start \
+              silfp_impl_enroll_step \
+              silfp_impl_enroll_end
+            do
+              echo
+              echo "===== $S ====="
+              llvm-objdump -d --demangle \
+                --disassemble-symbols="$S" "$LIB" || true
+            done
+
+            echo "===== BACKEND RELOCATIONS ====="
+            readelf -rW "$LIB"
+
+            echo "===== FRAMEWORK HAL IMPORTS ====="
+            readelf -Ws "$HAL"
+
+            echo "===== FRAMEWORK HAL RELOCATIONS ====="
+            readelf -rW "$HAL"
+          } > output/silead-analysis.txt 2>&1
+
+      - name: Upload analysis
+        uses: actions/upload-artifact@v4
+        with:
+          name: x6885-silead-analysis
+          path: output/silead-analysis.txt
